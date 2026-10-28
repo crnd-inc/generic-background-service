@@ -625,6 +625,22 @@ class GenericTaskQueueTask(models.Model):
             children_to_cancel.action_cancel()
         self._notify_state_change()
 
+    @api.model
+    @api.private
+    def _get_waiting_parents_to_check(self, limit):
+        """ Waiting parents none of whose children is active — the only
+            ones _check_waiting_parent() can move out of 'waiting'.
+
+            Parents still waiting on a live child are left out, so they
+            cannot fill the batch and starve ready parents (a waiting
+            root is older than the waiting children it depends on), and
+            their children are not reloaded on every poll.
+        """
+        return self.search([
+            ('state', '=', 'waiting'),
+            ('child_ids', 'not any', [('state', 'in', list(ACTIVE_STATES))]),
+        ], limit=limit)
+
     @api.private
     def _check_waiting_parent(self):
         """ Check if this waiting parent's children are all done.

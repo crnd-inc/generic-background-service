@@ -1,10 +1,14 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.tests.common import TransactionCase
 from odoo.tools import mute_logger
 
 from odoo.addons.generic_task_queue.exceptions import TaskAbandonedError
+from odoo.addons.generic_task_queue.service.task_queue_worker import (
+    WAITING_CHECK_BATCH_SIZE,
+)
 from odoo.addons.generic_task_queue.service.task_type_registry import (
     TaskTypeRegistry,
 )
@@ -643,3 +647,54 @@ class TestCleanupOrphanedTasks(TransactionCase):
         self.assertEqual(parent.state, 'waiting')
         self.assertFalse(parent.worker_id)
         self.assertEqual(child.state, 'pending')
+
+
+class TestCheckWaitingParents(TransactionCase):
+    """TaskQueueWorker._check_waiting_parents: which waiting parents one
+    poll cycle checks."""
+
+    def setUp(self):
+        super().setUp()
+        self.Task = self.env['generic.task.queue.task']
+        self.worker = make_service_worker(self.env)
+        self.worker_rec = make_worker(self.env, 'waiting-check-worker')
+
+    def test_waiting_children_complete_under_a_batch_of_waiting_roots(self):
+        """A full batch of roots, each waiting on a waiting child whose
+        own child is done: the children complete, then the roots."""
+        roots = self.Task
+        for __ in range(WAITING_CHECK_BATCH_SIZE):
+            root = make_task(self.env, self.worker_rec)
+            mid = make_task(self.env, self.worker_rec, parent_id=root.id)
+            leaf = make_task(self.env, self.worker_rec, parent_id=mid.id)
+            leaf.sudo().action_done(None)
+            mid.sudo().action_wait_children()
+            root.sudo().action_wait_children()
+            roots |= root
+        # date_created has one-second resolution: order the roots ahead of
+        # the children they wait on, as in a real run.
+        roots.sudo().write({
+            'date_created': fields.Datetime.now() - timedelta(hours=1)})
+
+        self.worker._check_waiting_parents()
+        self.worker._check_waiting_parents()
+
+        self.assertEqual(set(roots.child_ids.mapped('state')), {'done'})
+        self.assertEqual(set(roots.mapped('state')), {'done'})
+
+    def test_parent_with_active_child_is_not_selected(self):
+        """A parent still waiting on a live child is not re-checked (and
+        its children reloaded) on every poll."""
+        busy = make_task(self.env, self.worker_rec)
+        make_task(self.env, parent_id=busy.id)
+        busy.sudo().action_wait_children()
+        ready = make_task(self.env, self.worker_rec)
+        child = make_task(self.env, self.worker_rec, parent_id=ready.id)
+        child.sudo().action_done(None)
+        ready.sudo().action_wait_children()
+
+        selected = self.Task._get_waiting_parents_to_check(
+            WAITING_CHECK_BATCH_SIZE)
+
+        self.assertIn(ready, selected)
+        self.assertNotIn(busy, selected)

@@ -25,6 +25,10 @@ STALE_CHECK_INTERVAL = 60
 # every cycle, so this bounds one cycle's work rather than the total.
 RECOVERY_BATCH_SIZE = 10
 
+# Max waiting parents checked per poll cycle. Only parents with no active
+# child are selected, so the batch is spent on parents that can complete.
+WAITING_CHECK_BATCH_SIZE = 10
+
 # How long (in seconds) on_shutdown waits for in-flight task threads. A
 # thread that does not finish in time is a lost execution on the next
 # startup and charges the task's retry budget.
@@ -566,9 +570,9 @@ class TaskQueueWorker(AbstractBackgroundServiceWorker):
         waiting_ids = []
         try:
             with self.with_env() as env:
-                waiting_ids = env['generic.task.queue.task'].search([
-                    ('state', '=', 'waiting'),
-                ], limit=10).ids
+                Task = env['generic.task.queue.task']
+                waiting_ids = Task._get_waiting_parents_to_check(
+                    WAITING_CHECK_BATCH_SIZE).ids
         except Exception:
             _logger.error(
                 "Error searching for waiting parents", exc_info=True)
