@@ -533,6 +533,28 @@ class TestTrackProgress(TransactionCase):
             task_type.on_child_done(self.env, parent, child)
         mock_update.assert_called_once_with(50)
 
+    def test_track_progress_does_not_load_children(self):
+        """Progress is counted without loading the children's rows: it runs
+        once per finished child, so loading them is quadratic per wave."""
+        parent, children = self._make_waiting_parent(2)
+        task_type = self._make_task_type(track_progress=True)
+
+        child = children[0]
+        child.sudo().action_assign(self.worker)
+        child.sudo().action_start()
+        child.sudo().action_done({})
+        self.env.invalidate_all()
+        with patch.object(
+            parent.__class__, 'update_progress'
+        ) as mock_update:
+            task_type.on_child_done(self.env, parent, child)
+        mock_update.assert_called_once_with(50)
+
+        params_field = self.Task._fields['task_params']
+        self.assertFalse([
+            c for c in children
+            if self.env.cache.contains(c, params_field)])
+
     def test_batch_parent_uses_track_progress(self):
         """TestTaskTypeBatchParent uses _track_progress flag."""
         from ..service.test_task_types import TestTaskTypeBatchParent

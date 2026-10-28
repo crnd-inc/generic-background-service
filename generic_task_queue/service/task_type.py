@@ -216,17 +216,10 @@ class AbstractTaskType(abc.ABC):
         """
         if not self._track_progress:
             return
-        children = parent_task.child_ids
-        total = len(children)
+        done, total = _count_terminal(
+            parent_task.env, [('parent_id', '=', parent_task.id)])
         if not total:
             return
-        # Invalidate state cache before reading: on_child_done can be
-        # called in the same transaction that changed the child state
-        # (e.g. in tests), where different env objects share a cursor
-        # but keep separate ORM caches.  Forcing a re-read ensures we
-        # see the current DB values regardless of how the env was built.
-        children.invalidate_recordset(['state'])
-        done = sum(1 for c in children if c.state in _TERMINAL_STATES)
         parent_task.update_progress(int(done * 100 / total))
 
     def on_all_children_done(self, env, parent_task):
@@ -290,6 +283,21 @@ def _child_results(children):
             error=child.task_error if child.state == 'failed' else None,
             state=child.state,
         )
+
+
+def _count_terminal(env, domain):
+    """ Return ``(terminal, total)`` counts of the tasks matching ``domain``.
+
+        Counted in SQL rather than by reading each task's state: reading a
+        field loads every column of the tasks (params, results,
+        tracebacks), and progress tracking runs once per finished child.
+        Pending ORM writes to the counted fields are flushed first, so
+        changes made earlier in the transaction are counted.
+    """
+    counts = env['generic.task.queue.task']._read_group(
+        domain, ['state'], ['__count'])
+    return (sum(n for state, n in counts if state in _TERMINAL_STATES),
+            sum(n for __, n in counts))
 
 
 class MultiPhaseTaskType(AbstractTaskType):
@@ -470,14 +478,8 @@ class MultiPhaseTaskType(AbstractTaskType):
             return
         total_phases = len(self._phases) or 1
         wave_ids = (parent_task.phase_data or {}).get('child_ids') or []
-        wave = parent_task.env['generic.task.queue.task'].browse(wave_ids)
-        wave.invalidate_recordset(['state'])
-        wave_total = len(wave)
-        if wave_total:
-            done_in_wave = sum(
-                1 for c in wave if c.state in _TERMINAL_STATES)
-            wave_fraction = done_in_wave / wave_total
-        else:
-            wave_fraction = 0
+        done_in_wave, wave_total = _count_terminal(
+            parent_task.env, [('id', 'in', wave_ids)])
+        wave_fraction = done_in_wave / wave_total if wave_total else 0
         pct = int(100 * (parent_task.phase + wave_fraction) / total_phases)
         parent_task.update_progress(pct)
