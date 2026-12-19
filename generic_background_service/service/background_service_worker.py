@@ -69,8 +69,10 @@ class AbstractBackgroundServiceWorker(threading.Thread):
                 self._worker_dbname)
         return self._worker_registry
 
-    @contextmanager
-    def with_env(self):
+    def _get_registry(self) -> odoo.modules.registry.Registry:
+        """ Return the registry, up to date with changes signaled by
+            other Odoo processes.
+        """
         # check_signaling() detects registry rebuild or ormcache invalidation
         # signals written by other Odoo processes (module installs, writes that
         # bump base_cache_signaling, etc.) and returns an up-to-date registry.
@@ -79,7 +81,11 @@ class AbstractBackgroundServiceWorker(threading.Thread):
         # object if a rebuild was triggered, so we store the result.
         registry = self.worker_registry.check_signaling()
         self._worker_registry = registry
-        with registry.cursor() as cr:
+        return registry
+
+    @contextmanager
+    def with_env(self):
+        with self._get_registry().cursor() as cr:
             env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
             yield env
 
