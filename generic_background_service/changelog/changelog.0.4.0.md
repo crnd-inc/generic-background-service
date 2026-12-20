@@ -5,3 +5,8 @@
   restart as the keys and their params change, and stop with the
   supervisor. They share its registry: a change signaled by another process
   rebuilds it once, not once per child.
+
+  Two children never run for the same key: a changed key waits for its
+  previous child to finish, and a stopping supervisor waits for all its
+  children. A child that does not stop within `_children_shutdown_timeout`
+  (20 seconds by default) is logged and makes the supervisor stuck.

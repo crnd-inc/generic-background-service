@@ -48,6 +48,11 @@ We use following terminology:
   The worker will be automatically started in separate thread bound to
   specific database. Also, it will be possible to access registry associated with
   that database from worker (and create Environment if needed).
+- ServiceSupervisor - is the service worker that splits the work for a database
+  into parts that must not wait for one another (for example, one part per queue).
+  It runs a child worker in separate thread for each part,
+  and starts, stops and restarts them when the list of parts or their params change.
+  See ``AbstractBackgroundServiceSupervisor`` for an example.
 
 
 Bug Tracker

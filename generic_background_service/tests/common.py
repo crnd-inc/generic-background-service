@@ -9,11 +9,25 @@ from ..service.background_service import (
     BackgroundService,
     DatabaseProbe,
 )
+from ..service.background_service_supervisor import (
+    AbstractBackgroundServiceSupervisor,
+)
 from ..service.background_service_worker import (
     AbstractBackgroundServiceWorker,
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _shutdown_worker(worker):
+    """Call on_shutdown() of a worker that did not run in its own thread.
+
+    The children of a supervisor do run in threads, and it is the
+    supervisor's own thread that stops them before on_shutdown().
+    """
+    if isinstance(worker, AbstractBackgroundServiceSupervisor):
+        worker._stop_children()
+    worker.on_shutdown()
 
 
 class CycleCountWorker(AbstractBackgroundServiceWorker):
@@ -48,7 +62,7 @@ class CycleCountWorker(AbstractBackgroundServiceWorker):
         self._inner.on_init()
 
     def on_shutdown(self):
-        self._inner.on_shutdown()
+        _shutdown_worker(self._inner)
 
     def on_error(self, exc):
         self._inner.on_error(exc)
@@ -231,7 +245,7 @@ class BackgroundServiceTestCase(TransactionCase):
         try:
             worker.run_service()
         finally:
-            worker.on_shutdown()
+            _shutdown_worker(worker)
         return worker
 
     def run_worker_cycles(self, worker_cls, cycles=1,
