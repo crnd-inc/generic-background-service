@@ -69,7 +69,8 @@ class BackgroundService(abc.ABC):
     _shutdown_timeout = DEFAULT_SHUTDOWN_TIMEOUT
 
     # Time (seconds) the service must remain stuck before _on_service_stuck()
-    # is called. 0 = disabled (no action taken). Subclasses override.
+    # is called, which restarts the process in worker mode.
+    # 0 = disabled (no action taken). Subclasses override.
     _die_on_stuck_timeout = 0
 
     # TODO: signal to stop workers before module install/update/uninstall
@@ -371,19 +372,15 @@ class BackgroundService(abc.ABC):
         """Called when is_stuck() has been True for _die_on_stuck_timeout
         seconds.
 
-        Default: log only (suitable for threaded mode where stopping the
-        service would lose thread tracking with no recovery path).
-        Override in services to implement exectuin mode aware behaviour.
-
-        Usually could be used to request hard-reload of service,
-        that is available only in worker mode, and assumes respawn of worker
-        process.
+        Default: request a hard reload. In worker mode it replaces the
+        process, the only way to get rid of a thread that hangs. In threaded
+        mode it only logs, and a manual restart may be required.
         """
         _logger.error(
-            "Service %s has been stuck for %.0f seconds. "
-            "No automatic recovery in this execution mode. "
-            "Manual restart may be required.",
+            "Service %s has been stuck for %.0f seconds, "
+            "requesting hard reload.",
             self.name, self._die_on_stuck_timeout)
+        self.request_hard_reload()
 
     def _check_stuck(self):
         """Check stuck state in the beat loop and act when timeout expires.

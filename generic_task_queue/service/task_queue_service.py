@@ -82,13 +82,6 @@ class TaskQueueService(BackgroundService):
     def _get_channels(self):
         return self._channels
 
-    def _on_service_stuck(self):
-        _logger.error(
-            "Service %s has been stuck for %.0f seconds, "
-            "requesting hard reload.",
-            self.name, self._die_on_stuck_timeout)
-        self.request_hard_reload()
-
     def _get_max_parallel_jobs(self):
         """ Return max_parallel_jobs, with ``odoo.conf`` override.
 

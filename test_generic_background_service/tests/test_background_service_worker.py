@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from unittest.mock import patch
 
 from odoo.tests.common import TransactionCase
@@ -325,6 +326,47 @@ class TestWorkerRunLoop(TransactionCase):
 # ---------------------------------------------------------------
 # Tests: run_worker_cycles helper
 # ---------------------------------------------------------------
+
+class TestRunServiceTimeout(BackgroundServiceTestCase):
+
+    def test_stuck_only_while_one_call_exceeds_the_limit(self):
+        """The time between the calls does not count: an idle worker is not
+        stuck, however long it sleeps."""
+        entered = threading.Event()
+        release = threading.Event()
+        release.set()
+        self.addCleanup(release.set)
+
+        class SlowWorker(AbstractBackgroundServiceWorker):
+            _run_service_timeout = 0.1
+
+            def run_service(self):
+                entered.set()
+                release.wait(10)
+
+            def get_sleep_timeout(self):
+                return 10
+
+        worker = self._create_worker(SlowWorker)
+        self._tracked_threads.append(worker)
+        worker.start()
+        self.assertTrue(entered.wait(5))
+        time.sleep(0.3)
+        self.assertFalse(worker.is_stuck())
+
+        entered.clear()
+        release.clear()
+        worker.wakeup()
+        self.assertTrue(entered.wait(5))
+        time.sleep(0.3)
+        self.assertTrue(worker.is_stuck())
+
+        release.set()
+        deadline = time.monotonic() + 5
+        while worker.is_stuck() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(worker.is_stuck())
+
 
 class TestRunWorkerCycles(BackgroundServiceTestCase):
     """Test the run_worker_cycles() test framework helper."""

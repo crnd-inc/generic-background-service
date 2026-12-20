@@ -14,7 +14,7 @@ DEFAULT_SUPERVISOR_INTERVAL = 3
 
 # Default time a child told to stop has to finish (seconds), before it is
 # logged and counts as stuck
-DEFAULT_CHILDREN_SHUTDOWN_TIMEOUT = 20
+DEFAULT_CHILD_STOP_TIMEOUT = 20
 
 
 class AbstractBackgroundServiceChildWorker(AbstractBackgroundServiceWorker):
@@ -74,10 +74,15 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
         finishes its current run_service() first, and its key has no other
         child until then. For the same reason the supervisor, when it stops,
         ends only after all its children: the service starts a new
-        supervisor for the database once this one has ended. A child that
-        does not stop within _children_shutdown_timeout is logged and makes
-        the supervisor stuck, so a service with _die_on_stuck_timeout set
-        can act on it.
+        supervisor for the database once this one has ended.
+
+        A thread that hangs cannot be stopped, so a child that hangs is not
+        replaced. It is logged and makes the supervisor stuck when one
+        run_service() call exceeds the _run_service_timeout of the child
+        class (no limit by default), or when the child was told to stop and
+        did not within _child_stop_timeout. In worker mode, a service
+        with _die_on_stuck_timeout set then restarts its process, and with
+        it all the children.
 
         Example::
 
@@ -108,7 +113,7 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
     """
 
     _supervisor_interval = DEFAULT_SUPERVISOR_INTERVAL
-    _children_shutdown_timeout = DEFAULT_CHILDREN_SHUTDOWN_TIMEOUT
+    _child_stop_timeout = DEFAULT_CHILD_STOP_TIMEOUT
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -119,6 +124,8 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
         self._stopping_children = {}
         # Those of them that did not stop in time
         self._overdue_children = set()
+        # Children of _children already logged as stuck
+        self._stuck_children = set()
         # Held while the registry is built or checked for changes.
         # Reentrant: _get_registry() reads worker_registry while holding it.
         self._registry_lock = threading.RLock()
@@ -147,6 +154,7 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
         return self._supervisor_interval
 
     def run_service(self):
+        self._log_stuck_children()
         children = self.get_children()
         # A stop request during get_children() has stopped the children:
         # updating them now would start them again
@@ -201,7 +209,7 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
 
     def _check_stopping_children(self):
         """ Forget the children that have stopped, and log, once, each one
-            that has not within _children_shutdown_timeout.
+            that has not within _child_stop_timeout.
         """
         for child, stopped_at in list(self._stopping_children.items()):
             if not child.is_alive():
@@ -209,17 +217,32 @@ class AbstractBackgroundServiceSupervisor(AbstractBackgroundServiceWorker):
                 self._overdue_children.discard(child)
             elif (child not in self._overdue_children
                     and time.monotonic() - stopped_at
-                    >= self._children_shutdown_timeout):
+                    >= self._child_stop_timeout):
                 self._overdue_children.add(child)
                 _logger.warning(
                     "Child worker %s did not stop within %s seconds. "
                     "No other child is started for its key until it does.",
-                    child.worker_name, self._children_shutdown_timeout)
+                    child.worker_name, self._child_stop_timeout)
+
+    def _log_stuck_children(self):
+        """ Log each child when it becomes stuck. The service does not say
+            which one it is, and logs nothing at all when its
+            _die_on_stuck_timeout is 0.
+        """
+        stuck = {
+            child for child, _params in self._children.values()
+            if child.is_alive() and child.is_stuck()}
+        for child in stuck - self._stuck_children:
+            _logger.warning("Child worker %s is stuck", child.worker_name)
+        self._stuck_children = stuck
 
     def is_stuck(self) -> bool:
-        """ True if any child still running is stuck, or was told to stop
-            and did not within _children_shutdown_timeout.
+        """ True if the supervisor itself is stuck, or any child still
+            running is stuck, or was told to stop and did not within
+            _child_stop_timeout.
         """
+        if super().is_stuck():
+            return True
         # The service calls this from its own thread: take copies first
         children = [child for child, _params in tuple(self._children.values())]
         children += tuple(self._stopping_children)

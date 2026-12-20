@@ -54,10 +54,21 @@ class IdleChild(AbstractBackgroundServiceChildWorker):
         return 0.05
 
     def is_stuck(self):
-        return bool(self._worker_params.get('stuck'))
+        return bool(self._worker_params.get('stuck')) or super().is_stuck()
 
     def on_shutdown(self):
         self.may_stop.wait(5)
+
+
+class HangingChild(IdleChild):
+    """ Child that, with the param ``hang``, stays in run_service() until
+        told to stop, well over its time limit.
+    """
+    _run_service_timeout = 0.05
+
+    def run_service(self):
+        if self._worker_params.get('hang'):
+            self._worker_event_stop.wait(10)
 
 
 class StaticSupervisor(AbstractBackgroundServiceSupervisor):
@@ -83,7 +94,7 @@ class StaticSupervisor(AbstractBackgroundServiceSupervisor):
 
 
 class OneChildSupervisor(StaticSupervisor):
-    _children_shutdown_timeout = 0.05
+    _child_stop_timeout = 0.05
 
     def get_children(self):
         return {'a': {}}
@@ -101,6 +112,12 @@ class TestBackgroundServiceSupervisor(BackgroundServiceTestCase):
             key: child
             for key, (child, _params) in self.supervisor._children.items()
         }
+
+    def _wait_until(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(condition())
 
     def _hold(self, child):
         """ Keep the child's thread running after a stop request, until the
@@ -220,7 +237,7 @@ class TestBackgroundServiceSupervisor(BackgroundServiceTestCase):
 
         service.set_active_dbs([])
         service.stop_workers()
-        # Well over the supervisor's _children_shutdown_timeout
+        # Well over the supervisor's _child_stop_timeout
         supervisor.join(0.5)
         self.assertTrue(child.is_alive())
         self.assertTrue(supervisor.is_stuck())
@@ -241,7 +258,7 @@ class TestBackgroundServiceSupervisor(BackgroundServiceTestCase):
         self.assertEqual(set(self._children()), {'b'})
 
     def test_child_that_does_not_stop_is_logged_once_and_stuck(self):
-        self.supervisor._children_shutdown_timeout = 0
+        self.supervisor._child_stop_timeout = 0
         self.supervisor.update_children({'a': {'n': 1}})
         child = self._children()['a']
         release = self._hold(child)
@@ -331,3 +348,25 @@ class TestBackgroundServiceSupervisor(BackgroundServiceTestCase):
         worker = self.run_worker_cycles(OneChildSupervisor)._inner
         self.addCleanup(worker._stop_children)
         self.assertEqual(worker.alive_at_shutdown, [])
+
+    def test_hung_child_is_logged_once_and_makes_supervisor_stuck(self):
+        self.supervisor.get_child_class = lambda: HangingChild
+        self.supervisor.wanted = {'a': {'hang': True}, 'b': {}}
+        with self.assertLogs(SUPERVISOR_LOGGER, level='WARNING') as logs:
+            self.supervisor.run_service()
+            self._wait_until(self.supervisor.is_stuck)
+            self.supervisor.run_service()
+            self.supervisor.run_service()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(self._children()['a'].worker_name, logs.output[0])
+
+    def test_supervisor_hung_in_get_children_is_stuck(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.supervisor._run_service_timeout = 0.05
+        self.supervisor.get_children = lambda: release.wait(10) and {}
+        self.supervisor.start()
+        self._tracked_threads.append(self.supervisor)
+        self._wait_until(self.supervisor.is_stuck)
+        # tearDown() waits for the supervisor, and runs before the cleanups
+        release.set()

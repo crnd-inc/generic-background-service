@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 
 from contextlib import contextmanager
 
@@ -23,6 +24,11 @@ class AbstractBackgroundServiceWorker(threading.Thread):
         But subclass can implement `get_sleep_timeout` method to define custom
         timeout.
     """
+
+    # Time limit (in seconds) for a single run_service() call, including the
+    # on_error() call if it fails. A worker that exceeds it is stuck (see
+    # is_stuck()). 0 = no limit. It does not cover on_init().
+    _run_service_timeout = 0
 
     @classmethod
     def get_worker_name(cls, service_name, dbname) -> str:
@@ -55,6 +61,10 @@ class AbstractBackgroundServiceWorker(threading.Thread):
         self._worker_params = params
         self._worker_event_stop = threading.Event()
         self._worker_event_wakeup = threading.Event()
+
+        # time.monotonic() when the current run_service() call started,
+        # None between the calls
+        self._run_service_started_at = None
 
         # Store odoo registry attached to this worker
         self._worker_registry = None
@@ -112,11 +122,19 @@ class AbstractBackgroundServiceWorker(threading.Thread):
     def is_stuck(self) -> bool:
         """Return True if this worker cannot make progress.
 
-        Default: always False. Override in concrete workers to expose
-        domain-specific stuck detection. Called by BackgroundService to
-        determine whether the service as a whole is stuck.
+        Default: True while a run_service() call runs longer than
+        _run_service_timeout. Override in concrete workers to expose
+        domain-specific stuck detection. Called by BackgroundService, from
+        its own thread, to determine whether the service as a whole is
+        stuck.
         """
-        return False
+        if not self._run_service_timeout:
+            return False
+        # Read once: the worker's thread may reset it at any moment
+        started_at = self._run_service_started_at
+        return (
+            started_at is not None
+            and time.monotonic() - started_at > self._run_service_timeout)
 
     def on_init(self):
         """ This method will be called on worker initialization.
@@ -178,6 +196,7 @@ class AbstractBackgroundServiceWorker(threading.Thread):
         """
         while not self._worker_event_stop.is_set():
 
+            self._run_service_started_at = time.monotonic()
             try:
                 self.run_service()
             except Exception as exc:
@@ -192,6 +211,8 @@ class AbstractBackgroundServiceWorker(threading.Thread):
                 # the worker exits and on_shutdown() is still called
                 # (guaranteed by the try/finally in run()).
                 self.on_error(exc)
+            finally:
+                self._run_service_started_at = None
 
             # Sleep until wakeup event received
             self.sleep()
