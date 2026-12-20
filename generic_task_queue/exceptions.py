@@ -17,6 +17,10 @@ class RetryTask(Exception):
     Works with retry_known and retry_any policies.
     Subject to max_retries — the retry budget is still enforced.
 
+    Only execute() can request a retry. Raised from on_all_children_done()
+    it fails the waiting parent like any other error: the retry budget
+    belongs to execute(), so a waiting parent has none to spend.
+
     :param after: timedelta to wait before the next attempt, or None
         to use the task type's _retry_delays schedule.
 

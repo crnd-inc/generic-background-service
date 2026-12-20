@@ -313,8 +313,8 @@ class TestTaskTypeRaisingOnAllDone(AbstractTaskType):
       complete as 'done', which would drop the remaining work).
     - ``'transient'`` — a transient DB error → parent must stay 'waiting'
       (re-raised for the poll loop to roll back and retry next cycle).
-    - ``'retry'`` — an explicit RetryTask → parent must stay 'waiting'
-      (retried on a later poll cycle).
+    - ``'retry'`` — an explicit RetryTask → parent must FAIL, like a
+      genuine error: a waiting parent has no retry budget.
     """
     _name = 'test.task.type.raising.on.all.done'
     _singleton = False

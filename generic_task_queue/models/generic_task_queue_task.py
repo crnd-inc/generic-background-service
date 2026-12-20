@@ -8,7 +8,7 @@ from odoo import models, fields, api, exceptions
 from odoo.addons.generic_mixin.tools.x2m_agg_utils import read_counts_for_o2m
 
 from ..exceptions import (
-    AlreadyScheduledException, RetryTask, KNOWN_TRANSIENT_ERRORS,
+    AlreadyScheduledException, KNOWN_TRANSIENT_ERRORS,
     TaskAbandonedError)
 from ..tools.task_spec import TaskSpec, normalize_retry_policy
 
@@ -725,11 +725,11 @@ class GenericTaskQueueTask(models.Model):
         # rolled back yet the parent marked successful, silently dropping the
         # remaining work.
         #
-        # Classify the failure like the execute path (_should_auto_retry):
-        # a transient DB error or an explicit RetryTask is NOT a permanent
-        # failure — leave the parent 'waiting' so the poll loop re-runs
-        # on_all_children_done on a later cycle. Only genuinely unexpected
-        # errors fail the parent.
+        # A transient DB error is NOT a permanent failure — leave the parent
+        # 'waiting' so the poll loop re-runs on_all_children_done on a later
+        # cycle. Any other error fails the parent, RetryTask included: the
+        # parent has no retry budget here, so honouring it would re-run the
+        # hook every poll cycle forever. The budget belongs to execute().
         try:
             result = self._run_task_type_hook(
                 'on_all_children_done', reraise=True)
@@ -741,15 +741,6 @@ class GenericTaskQueueTask(models.Model):
                 "on_all_children_done for task %d hit a transient DB error; "
                 "will re-check on the next poll cycle.", self.id)
             raise
-        except RetryTask:
-            # The hook asked to retry (e.g. next-wave planning found a
-            # precondition not yet satisfied). Leave the parent 'waiting'; it
-            # is re-evaluated on the next poll cycle. The requested delay is
-            # not honoured here — retry cadence follows the poll interval.
-            _logger.info(
-                "on_all_children_done for task %d requested a retry; will "
-                "re-check on the next poll cycle.", self.id)
-            return
         except Exception as exc:
             _logger.error(
                 "on_all_children_done hook failed for task %d; failing the "

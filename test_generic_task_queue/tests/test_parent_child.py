@@ -309,14 +309,18 @@ class TestParentWaitsForChildren(TransactionCase):
         parent.invalidate_recordset(['state'])
         self.assertEqual(parent.state, 'waiting')
 
-    def test_retry_task_in_on_all_children_done_keeps_waiting(self):
-        """An explicit RetryTask from the hook must NOT fail the parent: it
-        stays 'waiting' to be re-evaluated on a later poll cycle."""
+    def test_retry_task_in_on_all_children_done_fails_parent(self):
+        """RetryTask from the hook fails the parent and runs on_failure.
+        Leaving it 'waiting' would re-run the hook every poll cycle forever:
+        a waiting parent has no retry budget to count the attempts against."""
+        from odoo.addons.generic_task_queue.exceptions import RetryTask
+        from ..service.test_task_types import TestTaskTypeRaisingOnAllDone
         parent = self._raising_parent_ready_to_finalize('retry')
-        # No exception, no failure — just left waiting.
-        parent.sudo()._check_waiting_parent()
-        parent.invalidate_recordset(['state'])
-        self.assertEqual(parent.state, 'waiting')
+        seen = record_on_failure(self, TestTaskTypeRaisingOnAllDone)
+        with self.assertLogs(_HOOK_LOGGER, level='ERROR'):
+            parent.sudo()._check_waiting_parent()
+        self.assertEqual(parent.state, 'failed')
+        self.assertEqual(seen, [RetryTask])
 
     def test_parent_fails_when_child_fails_permanently(self):
         """If a child fails and can't retry, parent should fail."""
