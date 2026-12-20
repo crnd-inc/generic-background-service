@@ -727,9 +727,11 @@ class GenericTaskQueueTask(models.Model):
         #
         # A transient DB error is NOT a permanent failure — leave the parent
         # 'waiting' so the poll loop re-runs on_all_children_done on a later
-        # cycle. Any other error fails the parent, RetryTask included: the
-        # parent has no retry budget here, so honouring it would re-run the
-        # hook every poll cycle forever. The budget belongs to execute().
+        # cycle. Any other error fails the parent, RetryTask included:
+        # re-running only the hook counts no attempt, so honouring it would
+        # loop every poll cycle forever. The failed parent is then subject to
+        # the 'retry_any' sweep, which counts an attempt and re-runs
+        # execute() from the start.
         try:
             result = self._run_task_type_hook(
                 'on_all_children_done', reraise=True)

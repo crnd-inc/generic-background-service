@@ -240,8 +240,11 @@ class AbstractTaskType(abc.ABC):
             Return value becomes the parent's task_result.
 
             Keep this hook fast and free of operations that could fail.
-            It runs inside a savepoint: a DB error rolls back only the
-            hook's changes; ``action_done()`` still commits normally.
+            An error rolls back the hook's changes and the parent does not
+            complete: on a transient DB error it stays ``waiting`` and the
+            hook runs again on a later poll cycle; any other error
+            (``RetryTask`` included) runs ``on_failure()`` and fails the
+            parent.
             For complex aggregation or validation that could fail, enqueue
             a separate child task instead.
 
