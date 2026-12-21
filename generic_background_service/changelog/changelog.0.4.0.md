@@ -17,3 +17,6 @@
 - [CHG] A service with `_die_on_stuck_timeout` set restarts its process in
   worker mode when it stays stuck. Until now it only logged, unless the
   service overrode `_on_service_stuck()` to call `request_hard_reload()`.
+- [FIX] No false "Registration of services is not allowed" warning for every
+  service at startup. The warning for a service that is really loaded too late
+  now names the right option, `server_wide_modules`.

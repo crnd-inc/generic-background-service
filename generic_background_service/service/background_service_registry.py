@@ -48,9 +48,10 @@ class BackgroundServiceRegistry:
         """
         if not cls._registration_allowed:
             _logger.warning(
-                "Registration of services is not allowed at the moment."
-                "May be you have to add module that defines service '%s' to"
-                "system_wide_modules config param.", name)
+                "A definition of background service '%s' is ignored, because "
+                "it was loaded after the services were set up. Add the module "
+                "that defines it to server_wide_modules in the Odoo config.",
+                name)
             return
         cls._registered_services[name].insert(0, service_cls)
 
@@ -77,7 +78,11 @@ class BackgroundServiceRegistry:
         """
         cls._registration_allowed = False
         for service_name, service_defs in cls._registered_services.items():
-            service_cls = type(service_name, tuple(service_defs), {})
+            # Named after it is created: a class created with a _name registers
+            # itself as one more definition of the service
+            service_cls = type(
+                service_name, tuple(service_defs), {'_name': None})
+            service_cls._name = service_name
             cls._initialized_services[service_name] = service_cls
 
     @classmethod

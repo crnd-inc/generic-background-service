@@ -1,6 +1,8 @@
+import collections
 import time
 import logging
 import threading
+from unittest.mock import patch
 
 from odoo.tests.common import TransactionCase
 
@@ -744,3 +746,30 @@ class TestRegistryLateRegistration(TransactionCase):
             # Clean up any accidental registration
             BackgroundServiceRegistry._registered_services.pop(
                 'late.test.service', None)
+
+    def test_initialize_logs_no_late_registration(self):
+        """The class that initialize() builds from the definitions of a
+        service is not one more definition that came too late."""
+        from odoo.addons.generic_background_service.service.\
+            background_service_registry import BackgroundServiceRegistry
+
+        with patch.multiple(
+                BackgroundServiceRegistry,
+                _registered_services=collections.defaultdict(list),
+                _initialized_services={},
+                _registration_allowed=True):
+
+            # Registered by its definition
+            # pylint: disable-next=unused-variable
+            class Service(BackgroundService):
+                _name = 'test.registry.initialize.service'
+
+            with self.assertNoLogs(
+                    'odoo.addons.generic_background_service'
+                    '.service.background_service_registry', level='WARNING'):
+                BackgroundServiceRegistry.initialize()
+
+            service_cls = BackgroundServiceRegistry.get_service_class(
+                'test.registry.initialize.service')
+            self.assertEqual(
+                service_cls._name, 'test.registry.initialize.service')
