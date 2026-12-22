@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import threading
+import unittest
 
 from odoo.tests.common import BaseCase
 from odoo.tools import config
@@ -11,6 +12,9 @@ from odoo.tools import config
 SERVER_SCRIPT = os.path.join(os.path.dirname(__file__), 'prefork_server.py')
 
 
+@unittest.skipUnless(
+    sys.platform.startswith('linux'),
+    "Reads /proc to tell whether a process is gone: Linux only")
 class TestPreforkRestart(BaseCase):
 
     def test_process_with_a_hung_child_is_replaced(self):
