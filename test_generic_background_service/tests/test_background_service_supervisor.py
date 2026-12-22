@@ -212,6 +212,7 @@ class TestBackgroundServiceSupervisor(BackgroundServiceTestCase):
         child = IdleChild(self.supervisor, 'a', {})
         registry = Mock()
         registry.cursor.return_value = contextlib.nullcontext(self.env.cr)
+        registry.manage_changes.return_value = contextlib.nullcontext()
         with patch.object(
                 StaticSupervisor, '_get_registry',
                 return_value=registry) as get_registry:

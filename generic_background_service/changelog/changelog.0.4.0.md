@@ -20,3 +20,7 @@
 - [FIX] No false "Registration of services is not allowed" warning for every
   service at startup. The warning for a service that is really loaded too late
   now names the right option, `server_wide_modules`.
+- [FIX] Caches that a worker clears in `with_env()` are signaled to the other
+  Odoo processes after the commit, as Odoo does for crons and requests. Until
+  now those processes kept the cached data until something else signaled it.
+  After an error the changes are reset instead.

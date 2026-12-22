@@ -535,3 +535,27 @@ class TestWithEnvCheckSignaling(BackgroundServiceTestCase):
         self.assertIs(worker._worker_registry, fake_new_registry,
                       "_worker_registry must be replaced with the "
                       "object returned by check_signaling()")
+
+
+class TestWithEnvSignalChanges(BackgroundServiceTestCase):
+
+    def test_changes_are_signaled_after_commit(self):
+        """ with_env() signals the caches cleared in it to other Odoo
+            processes once its cursor has committed: signaled before, they
+            could cache the old data again.
+
+            Odoo's test case replaces signal_changes() with a stand-in that
+            does not touch the database, so the test checks when it is
+            called.
+        """
+        worker = self._create_worker(CountingWorker)
+        cursors = []
+        cursor_closed_at_signal = []
+        with patch.object(
+                worker._worker_registry, 'signal_changes',
+                side_effect=lambda: cursor_closed_at_signal.append(
+                    cursors[0].closed)):
+            with worker.with_env() as env:
+                cursors.append(env.cr)
+
+        self.assertEqual(cursor_closed_at_signal, [True])

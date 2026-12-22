@@ -95,9 +95,14 @@ class AbstractBackgroundServiceWorker(threading.Thread):
 
     @contextmanager
     def with_env(self):
-        with self._get_registry().cursor() as cr:
-            env = odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
-            yield env
+        registry = self._get_registry()
+        # Caches cleared here are signaled to other Odoo processes only
+        # after the commit: told before it, they could read the old data
+        # again and cache it with no further signal. After an error the
+        # changes are reset instead. Odoo keeps them per thread, so workers
+        # sharing a registry each signal only their own.
+        with registry.manage_changes(), registry.cursor() as cr:
+            yield odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
 
     @property
     def worker_name(self) -> str:
