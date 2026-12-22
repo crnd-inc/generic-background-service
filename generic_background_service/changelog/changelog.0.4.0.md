@@ -24,3 +24,5 @@
   Odoo processes after the commit, as Odoo does for crons and requests. Until
   now those processes kept the cached data until something else signaled it.
   After an error the changes are reset instead.
+  With nested `with_env()` blocks in one thread, the outermost one signals,
+  after its own commit.

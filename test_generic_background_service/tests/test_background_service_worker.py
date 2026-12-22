@@ -559,3 +559,34 @@ class TestWithEnvSignalChanges(BackgroundServiceTestCase):
                 cursors.append(env.cr)
 
         self.assertEqual(cursor_closed_at_signal, [True])
+
+    def test_nested_block_leaves_signaling_to_the_outermost(self):
+        """ An inner with_env() does not signal: it would tell of the
+            changes of the outer block before the outer commit.
+        """
+        worker = self._create_worker(CountingWorker)
+        cursors = []
+        outer_closed_at_signal = []
+        with patch.object(
+                worker._worker_registry, 'signal_changes',
+                side_effect=lambda: outer_closed_at_signal.append(
+                    cursors[0].closed)):
+            with worker.with_env() as env:
+                cursors.append(env.cr)
+                with worker.with_env():
+                    pass
+
+        self.assertEqual(outer_closed_at_signal, [True])
+
+    def test_block_after_a_failed_nested_one_signals(self):
+        worker = self._create_worker(CountingWorker)
+        with patch.object(
+                worker._worker_registry, 'signal_changes') as signal_changes:
+            with self.assertRaises(RuntimeError):
+                with worker.with_env(), worker.with_env():
+                    raise RuntimeError("failed")
+            signal_changes.assert_not_called()
+
+            with worker.with_env():
+                pass
+            signal_changes.assert_called_once_with()

@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import odoo
 
@@ -69,6 +69,10 @@ class AbstractBackgroundServiceWorker(threading.Thread):
         # Store odoo registry attached to this worker
         self._worker_registry = None
 
+        # Per thread: how many with_env() blocks the thread is in. Several
+        # threads may use the same worker.
+        self._with_env_local = threading.local()
+
     @property
     def worker_registry(self) -> odoo.modules.registry.Registry:
         """ Access registry related to this worker.
@@ -95,14 +99,30 @@ class AbstractBackgroundServiceWorker(threading.Thread):
 
     @contextmanager
     def with_env(self):
+        """ Open a cursor on the worker's database, and give an environment
+            for it. The cursor is committed at the end of the block, or
+            rolled back if the block raises.
+
+            The block may be nested, in the same thread, to get a separate
+            transaction.
+        """
         registry = self._get_registry()
+        depth = getattr(self._with_env_local, 'depth', 0)
         # Caches cleared here are signaled to other Odoo processes only
         # after the commit: told before it, they could read the old data
         # again and cache it with no further signal. After an error the
         # changes are reset instead. Odoo keeps them per thread, so workers
-        # sharing a registry each signal only their own.
-        with registry.manage_changes(), registry.cursor() as cr:
-            yield odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
+        # sharing a registry each signal only their own. For the same reason
+        # only the outermost block of a thread signals: an inner one would
+        # signal the changes of the blocks around it before their commit, or
+        # reset them.
+        manage = registry.manage_changes() if depth == 0 else nullcontext()
+        self._with_env_local.depth = depth + 1
+        try:
+            with manage, registry.cursor() as cr:
+                yield odoo.api.Environment(cr, odoo.SUPERUSER_ID, {})
+        finally:
+            self._with_env_local.depth = depth
 
     @property
     def worker_name(self) -> str:
